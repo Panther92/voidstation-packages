@@ -7,9 +7,9 @@
 # bundled faad2.
 # Version and commit are maintained by ci/update.py (update.json).
 pkgname=azahar
-version=2127.0.1
+version=2127.1
 revision=1
-_commit="fd4c9abd98345dbefff9cef07aadaf61ee1f683d"
+_commit="b354888d38e94d3d0df487ffa8be5759b1741ff4"
 archs="x86_64"
 build_style=cmake
 configure_args="-DUSE_SYSTEM_QT=ON -DUSE_SYSTEM_SDL2=ON -DUSE_SYSTEM_LIBUSB=ON
