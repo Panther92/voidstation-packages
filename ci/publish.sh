@@ -11,8 +11,10 @@
 # Steps per architecture:
 #   1. fetch the current <arch>-repodata from $REPO_URL (if it exists), so
 #      packages that were not rebuilt stay in the index
-#   2. add the new packages (noarch packages are taken once, from x86_64,
-#      so both indexes point at the very same file)
+#   2. drop every index entry that is not one of our packages
+#      (ci/prune-index.py, ci/own-packages.sh), then add the new packages
+#      (noarch packages are taken once, from x86_64, so both indexes point
+#      at the very same file)
 #   3. sign the index and every new package with $XBPS_PRIVKEY
 #   4. check that xbps accepts the signed repository
 #   5. upload: packages first, repodata last - a client never sees an index
@@ -51,8 +53,16 @@ shopt -s nullglob
 # each into its own folder, except when a run has just one: then the files
 # land directly in $art (vs-chdman_2, 2026-11-14: "nothing to publish").
 # So take every .xbps below $art; x86_64 artifacts first, they win for
-# noarch packages.
+# noarch packages. Only our own packages (ci/own-packages.sh) - the build
+# jobs filter already, this keeps an older artifact from slipping through.
+bash "$here/ci/own-packages.sh" > "$tmp/own"
 while IFS= read -r f; do
+	pv="${f##*/}"; pv="${pv%.*.xbps}"
+	name="$(xbps-uhelper getpkgname "$pv")" || continue
+	if ! grep -qxF "$name" "$tmp/own"; then
+		echo "::warning title=Not ours::$pv is not built from this repository, not published"
+		continue
+	fi
 	[ -e "$out/${f##*/}" ] || cp "$f" "$out/"
 done < <(find "$art" -type f -name '*.xbps' | awk '/pkgs-x86_64-/ { print; next } { rest[NR] = $0 } END { for (i in rest) print rest[i] }')
 new=("$out"/*.xbps)
@@ -70,6 +80,9 @@ for arch in $archs; do
 			rm -f "$out/$arch-repodata"
 			echo "$arch: no index online yet, starting a new one"
 		fi
+	fi
+	if [ -f "$out/$arch-repodata" ]; then
+		python3 "$here/ci/prune-index.py" "$out/$arch-repodata" "$tmp/own"
 	fi
 	files=("$out"/*."$arch".xbps "$out"/*.noarch.xbps)
 	[ ${#files[@]} = 0 ] && continue

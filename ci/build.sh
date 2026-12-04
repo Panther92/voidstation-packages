@@ -10,7 +10,7 @@
 # A failed template does not stop the others; the job fails at the end,
 # so nothing half-built gets published.
 #
-# Result: <workdir>/hostdir/binpkgs/*.xbps
+# Result: <workdir>/publish/*.xbps (only our own packages, ci/own-packages.sh)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"   # before cd: $0 may be relative
@@ -80,10 +80,31 @@ rdeps_check() {
 }
 rdeps_check
 
+# Only our own packages leave the job (upload path: <workdir>/publish).
+# Void packages that xbps-src built from source as dependencies stay behind
+# (see ci/own-packages.sh, 2026-12-04).
+mapfile -t own < <(bash "$here/ci/own-packages.sh")
+rm -rf publish
+mkdir -p publish
+foreign=()
+for f in hostdir/binpkgs/*.xbps; do
+	[ -e "$f" ] || continue
+	pv="${f##*/}"; pv="${pv%.*.xbps}"
+	name="$(xbps-uhelper getpkgname "$pv")" || continue
+	if printf '%s\n' "${own[@]}" | grep -qxF "$name"; then
+		cp "$f" publish/
+	else
+		foreign+=("$pv")
+	fi
+done
+if [ ${#foreign[@]} -gt 0 ]; then
+	echo "::warning title=Void packages built from source ($arch)::not published: ${foreign[*]} – the void-packages pin is behind Void's binaries (ci/bump-void-packages.sh)"
+fi
+
 echo "built: ${built[*]:-none}"
 echo "skipped: ${skipped[*]:-none}"
 echo "failed: ${failed[*]:-none}"
-ls -l hostdir/binpkgs/*.xbps 2>/dev/null || echo "no packages"
+ls -l publish/*.xbps 2>/dev/null || echo "no packages to publish"
 # keep going over all templates of the group, fail at the end: one run shows
 # every broken template (and every checksum to fill in) at once
 [ ${#failed[@]} = 0 ]
