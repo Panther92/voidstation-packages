@@ -6,9 +6,9 @@
 # pinned in _commit) because the version is taken from git describe.
 # Version and commit are maintained by ci/update.py (update.json).
 pkgname=xemu
-version=0.8.139
+version=0.8.140
 revision=1
-_commit="aa54c34cae1c09410d74c69a44210a9867fe2d16"
+_commit="04ff7fb4a750496e311498550bfb8ce5f54b7534"
 archs="x86_64"
 hostmakedepends="git pkg-config python3 python3-yaml ninja meson cmake curl tar flex bison"
 makedepends="SDL3-devel libepoxy-devel pixman-devel gtk+3-devel openssl-devel
