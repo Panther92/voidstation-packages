@@ -5,7 +5,7 @@
 # trademarks and are shipped unmodified, as in Brave's own builds.
 # Version and checksum are maintained by ci/update.py (update.json).
 pkgname=brave
-version=1.100.62
+version=1.101.63
 revision=1
 archs="x86_64"
 _file="brave-browser-${version}-linux-amd64.zip"
@@ -16,7 +16,7 @@ maintainer="Paul Volz <paulvolz92@gmail.com>"
 license="MPL-2.0"
 homepage="https://brave.com"
 distfiles="https://github.com/brave/brave-browser/releases/download/v${version}/${_file}"
-checksum=8d6af65f564ab5af1570565ed0023714337dba8754ca7b19e2033b2925c04fe8
+checksum=4c0803ed1ef38a8a15d5bf06e2cace6ef27d4eb0456968910e20266b0e6509f4
 skip_extraction="${_file}"
 nostrip=yes
 nopie=yes
