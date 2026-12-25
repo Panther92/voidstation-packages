@@ -4,7 +4,7 @@
 
 The templates in `srcpkgs/xlibre*` are taken over from
 [xlibre-void/xlibre](https://github.com/xlibre-void/xlibre)
-(commit 8de2d66f799a577ff325b72bad8ecd8b6a067e8c), released under the MIT
+(commit bf3262d45d6528d2b468b4a406d9de82303658c4), released under the MIT
 license:
 
     MIT License
