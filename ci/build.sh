@@ -56,15 +56,26 @@ for pkg in "${order[@]}"; do
 	built+=("$pkg")
 done
 
-# Every package with programs or shared libraries must depend on something
-# (at least glibc, found by xbps-src's shlib scan). vs-chdman_1 came out with
-# no run-time dependency at all and failed on a device (2026-11-14).
+# The packages this repository may publish (ci/own-packages.sh). Everything
+# else in hostdir/binpkgs is a Void package that xbps-src built from source
+# as a dependency; it is neither checked nor published.
+declare -A own=()
+while IFS= read -r name; do own["$name"]=1; done < <(bash "$here/ci/own-packages.sh")
+is_own() { [ -n "${own[$1]:-}" ]; }
+
+# Every package of ours with programs or shared libraries must depend on
+# something (at least glibc, found by xbps-src's shlib scan). vs-chdman_1 came
+# out with no run-time dependency at all and failed on a device (2026-11-14).
+# Void's own packages are not our business: mesa-vaapi, built from source as a
+# dependency of brave, comes out of Void's template without any run-time
+# dependency and failed the job although it is never published (2026-12-23).
 rdeps_check() {
 	local repo="$PWD/hostdir/binpkgs" f pv name files deps n=0
 	for f in "$repo"/*."$arch".xbps "$repo"/*.noarch.xbps; do
 		[ -e "$f" ] || continue
 		pv="${f##*/}"; pv="${pv%.*.xbps}"
 		name="$(xbps-uhelper getpkgname "$pv")" || continue
+		is_own "$name" || continue
 		files="$(XBPS_ARCH="$arch" xbps-query -i --repository="$repo" -R -f "$name" 2>/dev/null |
 			sed 's/ -> .*//' | grep -E '^/usr/(s?bin|libexec)/|\.so(\.[0-9]+)*$' || true)"
 		[ -n "$files" ] || continue
@@ -83,7 +94,6 @@ rdeps_check
 # Only our own packages leave the job (upload path: <workdir>/publish).
 # Void packages that xbps-src built from source as dependencies stay behind
 # (see ci/own-packages.sh, 2026-12-04).
-mapfile -t own < <(bash "$here/ci/own-packages.sh")
 rm -rf publish
 mkdir -p publish
 foreign=()
@@ -91,7 +101,7 @@ for f in hostdir/binpkgs/*.xbps; do
 	[ -e "$f" ] || continue
 	pv="${f##*/}"; pv="${pv%.*.xbps}"
 	name="$(xbps-uhelper getpkgname "$pv")" || continue
-	if printf '%s\n' "${own[@]}" | grep -qxF "$name"; then
+	if is_own "$name"; then
 		cp "$f" publish/
 	else
 		foreign+=("$pv")
