@@ -28,6 +28,26 @@ xbps package repository for VoidStation. Read `README.md` for layout and rules.
 - Call scripts through their interpreter in the workflow (`bash ci/…`), so a
   missing executable bit cannot break a run (it did once, 2026-11-13).
 
+## Update pull requests run by themselves (since 2026-12-28)
+
+The daily update check (`update.yml`) and the test build (`build.yml`, job
+`followup`, `ci/followup.sh`) handle `auto/update-*` on their own:
+
+- The update check opens **one draft** pull request from `main` and deletes
+  the older `auto/update-*` branches (`ci/supersede.sh`). A draft cannot be
+  merged by accident while its test build is red.
+- void-packages pin: moved in that pull request once it is 7 days old, and
+  at once when a test build had to build Void packages from source (then
+  everything is rebuilt on the branch).
+- Test build passed: the pull request is merged and the build on `main` is
+  started with `publish=true` - unless another build on `main` is still
+  running or waiting for approval (only one may be outstanding).
+- Templates on `main` whose version is not online (`ci/unpublished.py`) are
+  built again by the next update check.
+- Never automated: the approval in the environment `release`.
+
+`claude/**` branches are untouched by this: the maintainer merges them.
+
 ## Checking work without access to job logs
 
 Job logs need a login. Run status and annotations do not:

@@ -3,6 +3,9 @@ name: Build packages
 # claude/** branches and pull requests: test build only (no key, no upload).
 # main: build, then the job "publish" waits for approval in the environment
 # "release"; only that job can read the signing key.
+# auto/update-* branches (test build started by the update check): the job
+# "followup" bumps a stale void-packages pin, merges the pull request when the
+# build passed and starts the build on main (ci/followup.sh).
 
 on:
   push:
@@ -126,6 +129,67 @@ jobs:
           path: vp/publish/*.xbps
           if-no-files-found: ignore
           retention-days: 14
+
+      # only exists when Void packages had to be built from source (stale pin)
+      - name: Stale pin marker
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: foreign-${{ matrix.arch }}-${{ matrix.name }}
+          path: vp/foreign.txt
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # One check for all build jobs (their names change with the templates).
+  result:
+    name: Build result
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All build jobs passed?
+        env:
+          BUILD: ${{ needs.build.result }}
+        run: |
+          case "$BUILD" in
+            success|skipped) echo "build jobs: $BUILD" ;;
+            *) echo "::error title=Build failed::at least one build job did not pass ($BUILD)"; exit 1 ;;
+          esac
+
+  # Test builds the update check started on its own branches only: nobody
+  # else runs as github-actions[bot] with workflow_dispatch.
+  followup:
+    name: Update pull request
+    needs: [plan, build]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      startsWith(github.ref, 'refs/heads/auto/update-') &&
+      github.actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: foreign-*
+          path: foreign
+
+      - name: Bump a stale pin, merge, or leave open
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          BUILD: ${{ needs.build.result }}
+        run: bash ci/followup.sh foreign
 
   publish:
     name: Sign and publish
