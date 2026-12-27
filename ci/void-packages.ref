@@ -1,3 +1,3 @@
 # void-packages commit our templates are built against (overlay).
 # Bump deliberately: ci/bump-void-packages.sh, then let CI rebuild.
-a79ac26ec582b4d856179be0201fdd26f8dc9cdc
+fb1beb9f4e7009abb6bb12316e47d0801e122021
