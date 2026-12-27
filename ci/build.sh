@@ -110,6 +110,13 @@ done
 if [ ${#foreign[@]} -gt 0 ]; then
 	echo "::warning title=Void packages built from source ($arch)::not published: ${foreign[*]} – the void-packages pin is behind Void's binaries (ci/bump-void-packages.sh)"
 fi
+# The list tells the workflow that the pin is stale (uploaded as artifact
+# "foreign-…", read by ci/followup.sh, which bumps the pin of an update
+# pull request by itself). No file when nothing was built from source.
+rm -f foreign.txt
+if [ ${#foreign[@]} -gt 0 ]; then
+	printf '%s\n' "${foreign[@]}" > foreign.txt
+fi
 
 echo "built: ${built[*]:-none}"
 echo "skipped: ${skipped[*]:-none}"

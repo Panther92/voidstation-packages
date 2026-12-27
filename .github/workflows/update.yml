@@ -1,9 +1,13 @@
 name: Update check
 
 # Daily: look for new upstream versions (srcpkgs/*/update.json) and for new
-# commits of xlibre-void (ci/xlibre-sync.sh, templates srcpkgs/xlibre*). New
-# versions go to a branch auto/update-<date>, with a pull request and a test build;
-# publishing still needs the merge and the approval in "release".
+# commits of xlibre-void (ci/xlibre-sync.sh, templates srcpkgs/xlibre*), and
+# move the void-packages pin once it is a week old. Changes go to a branch
+# auto/update-<date> with a draft pull request and a test build; the test
+# build merges it when it passed and starts the build on main
+# (ci/followup.sh). Publishing still needs the approval in "release".
+# Before that: templates on main whose version is not online get built again
+# (ci/unpublished.py), so a failed or rejected build on main heals itself.
 # On claude/** branches: fill in placeholders (version=0, checksum=PENDING)
 # of new templates and commit them to that same branch, then test-build.
 
@@ -41,11 +45,36 @@ jobs:
         run: |
           mkdir -p /etc/xbps.d && cp /usr/share/xbps.d/*-repository-*.conf /etc/xbps.d/
           xbps-install -Syu xbps && xbps-install -yu
-          xbps-install -y bash git curl python3 github-cli diffutils
+          xbps-install -y bash git curl python3 github-cli diffutils zstd
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      # main still as checked out: build what is on main but not online.
+      - name: Unpublished templates
+        if: github.event_name != 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_URL: ${{ vars.REPO_URL }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          if [ -z "${REPO_URL:-}" ]; then echo "REPO_URL is not set: skipped"; exit 0; fi
+          if ! curl -fsSL -o /tmp/x86_64-repodata "${REPO_URL%/}/x86_64-repodata"; then
+            echo "::warning title=Unpublished templates::could not fetch the index from $REPO_URL, check skipped"
+            exit 0
+          fi
+          missing="$(python3 ci/unpublished.py /tmp/x86_64-repodata)"
+          if [ -z "$missing" ]; then echo "everything on main is online"; exit 0; fi
+          busy="$(gh run list --workflow build.yml --branch main --limit 30 --json status --jq '[.[] | select(.status != "completed")] | length')"
+          if [ "$busy" != 0 ]; then
+            echo "::notice title=Unpublished templates::$missing - a build on main is still running or waiting for approval, nothing started"
+            exit 0
+          fi
+          gh workflow run build.yml --ref main -f packages="$missing" -f publish=true
+          echo "::notice title=Unpublished templates::$missing - not online in this version, build on main started"
 
       - name: Check and update
         id: update
@@ -70,41 +99,68 @@ jobs:
             xl="$(bash ci/xlibre-sync.sh | xargs)"
             changed="$(printf '%s %s' "$changed" "$xl" | xargs)"
           fi
+          # void-packages pin: move it once it is a week old (daily and "all"),
+          # so dependencies never have to be built from source for long and
+          # everything gets rebuilt against Void's current libraries.
+          pin=""
+          if [ "$EVENT" != push ] && { [ -z "${INPUT:-}" ] || [ "$INPUT" = all ]; }; then
+            age=$(( ( $(date -u +%s) - $(git log -1 --format=%ct -- ci/void-packages.ref) ) / 86400 ))
+            echo "void-packages pin: $age day(s) old"
+            if [ "$age" -ge 7 ]; then
+              bash ci/bump-void-packages.sh
+              git diff --quiet -- ci/void-packages.ref || pin=bumped
+            fi
+          fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
           {
             echo "### Updated templates"
             if [ -n "$changed" ]; then git diff --stat -- srcpkgs; else echo "none"; fi
+            if [ -n "$pin" ]; then echo; echo "void-packages pin moved (it was $age days old)"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Commit, test build, pull request
-        if: steps.update.outputs.changed != ''
+      - name: Commit, pull request, test build
+        if: steps.update.outputs.changed != '' || steps.update.outputs.pin != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           CHANGED: ${{ steps.update.outputs.changed }}
+          PIN: ${{ steps.update.outputs.pin }}
           EVENT: ${{ github.event_name }}
+          INPUT: ${{ github.event.inputs.packages }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add srcpkgs ci/xlibre-void.ref NOTICE.md
+          git add srcpkgs ci/xlibre-void.ref NOTICE.md ci/void-packages.ref
+          title="Update: $CHANGED"
+          if [ -n "$PIN" ]; then title="Update: ${CHANGED:+$CHANGED, }void-packages pin"; fi
           if [ "$EVENT" = push ]; then
             branch="$REF_NAME"
             git commit -qm "Fill in version and checksums: $CHANGED" -m "Automated by the update check (ci/update.py)."
           else
             branch="auto/update-$(date -u +%Y%m%d)-${GITHUB_RUN_ID}"
             git switch -q -c "$branch"
-            git commit -qm "Update: $CHANGED" -m "Automated by the update check (ci/update.py)."
+            git commit -qm "$title" -m "Automated by the update check (ci/update.py)."
           fi
           git push -q origin "HEAD:$branch"
+          if [ "$EVENT" != push ]; then
+            # Draft: a pull request whose test build has not passed cannot be
+            # merged by accident. The test build marks it ready and merges it
+            # (ci/followup.sh), so it has to exist before that build ends.
+            gh pr create --draft --base main --head "$branch" --title "$title" \
+              --body "Found by the update check. The test build runs on this branch. If it passes, this pull request is merged automatically and the build on \`main\` starts; publishing needs the approval in \`release\`. If it fails, it stays a draft." \
+              || echo "::warning title=No pull request::creating it failed - allow GitHub Actions to create pull requests (Settings → Actions → General), or open it by hand: $branch"
+            # A full check starts from main, so this pull request contains
+            # whatever older ones had: close those and delete their branches.
+            if [ -z "${INPUT:-}" ] || [ "$INPUT" = all ]; then
+              bash ci/supersede.sh "$branch" || echo "::warning title=Old pull requests::cleaning up older auto/update-* branches failed"
+            fi
+          fi
           # pushes with the workflow token start no workflow: start the test build explicitly.
           # On a claude/** branch this run replaces (cancels) the build of the push that
           # started us, so build everything the branch changes, not only $CHANGED.
-          if [ "$EVENT" = push ]; then want=branch; else want="$CHANGED"; fi
+          # A moved pin means everything: "branch" sees the changed pin file.
+          if [ "$EVENT" = push ] || [ -n "$PIN" ]; then want=branch; else want="$CHANGED"; fi
           gh workflow run build.yml --ref "$branch" -f packages="$want" -f publish=false
-          if [ "$EVENT" != push ]; then
-            gh pr create --base main --head "$branch" --title "Update: $CHANGED" \
-              --body "New upstream versions, found by the update check. The test build runs on this branch; publishing needs the merge and the approval in \`release\`." \
-              || echo "::warning title=No pull request::creating it failed - allow GitHub Actions to create pull requests (Settings → Actions → General), or open it by hand: $branch"
-          fi
